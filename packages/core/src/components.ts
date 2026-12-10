@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-typert-registry'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { coreRegistrationContribution, coreRegistrationRequestPrefix, type CoreRegistrationStatus } from './remote-contract.ts'
+import { readCoreStartup } from './startup-state.ts'
 
 export const corePackage = 'dsh-tiered-plugin-core'
 export const interfacePackages = ['dsh-tiered-plugin-menu', 'dsh-tiered-plugin-tui', 'dsh-tiered-plugin-go']
@@ -20,6 +21,7 @@ class CoreRegistrationService extends TypertRemoteService {
   static inject = ['pluginManager', 'profileContext']
   constructor(ctx: Context) { super(ctx, 'tieredCoreRegistration') }
   status() { return registrations.get(this.ctx.root) ?? null }
+  startup() { return readCoreStartup(this.ctx.root) }
   retry() {
     const status = this.status()
     if (status?.state !== 'finished' || status.application === 'applied' || status.application === 'restart-required') return status
@@ -51,7 +53,7 @@ function startRegistration(ctx: Context, installed: boolean): void {
       const result = installed
         ? await ctx.pluginManager.setBundleEnabled(corePackage, true)
         : await ctx.pluginManager.installBundle(`${corePackage}@${metadata.version}`, { enabled: true, saveExact: true, requestId })
-      const reason = result.error?.diagnostic ?? result.packageResult?.kind ?? result.error?.code ?? result.restartReason
+      const reason = result.error?.diagnostic ?? result.error?.code ?? result.restartReason ?? result.packageResult?.kind
       registrations.set(root, { state: 'finished', application: result.application, reason })
       if (result.application === 'failed') ctx.logger.error('共享核心未能登记到更新器：%s', reason)
       if (result.application === 'restart-required') ctx.logger.info('共享核心已安装，请重启 Harness 完成组件加载。')
@@ -74,23 +76,46 @@ export function legacyDataFile(ctx: Context): string | undefined {
 
 /** A transitive npm dependency is invisible to Harness's native updater. */
 export function manageCoreUpdates(ctx: Context): void {
-  const manifest = readProfileManifest('tiered-plugin-menu', ctx.profileContext.dir)
-  if (!manifest.dsh?.profile || registrations.get(ctx.root)?.state === 'working') return
-  if (manifest.dependencies?.[corePackage] && manifest.dsh.profile.bundles?.includes(corePackage)) return
-
-  // Timers created inside HMR retain its AsyncLocalStorage transaction even
-  // after apply returns. Use the native operation's settled event in that case.
-  const hmr = ctx.get('hmr') as { executing?: { getStore(): unknown } } | undefined
-  if (hmr?.executing?.getStore()) {
-    const stop = ctx.on('plugin-manager/operation', operation => {
-      if (operation.phase !== 'settled' || !interfacePackages.includes(operation.target ?? '')) return
-      stop()
-      manageCoreUpdates(ctx)
-    })
-    return
+  const hmr = ctx.get('hmr') as { executing?: { getStore(): unknown; exit?<T>(callback: () => T): T } } | undefined
+  let timer: ReturnType<typeof setImmediate> | undefined
+  let deferred = false
+  const schedule = () => {
+    if (timer) return
+    const executing = hmr?.executing
+    const queue = () => {
+      timer = setImmediate(() => {
+        timer = undefined
+        try {
+          const manifest = readProfileManifest('tiered-plugin-menu', ctx.profileContext.dir)
+          const installed = !!manifest.dependencies?.[corePackage]
+          if (!manifest.dsh?.profile || installed && manifest.dsh.profile.bundles?.includes(corePackage)) return
+          startRegistration(ctx, installed)
+        } catch (error) { ctx.logger.error('无法检查共享核心登记状态：%s', error) }
+      })
+    }
+    if (!executing?.getStore()) queue()
+    // The installer acquires the profile lock and its own HMR transaction.
+    // A timer alone would inherit the calling transaction's async context.
+    else if (executing.exit) executing.exit(queue)
+    else deferred = true
   }
   ctx.effect(() => {
-    const task = setImmediate(() => startRegistration(ctx, !!manifest.dependencies?.[corePackage]))
-    return () => clearImmediate(task)
+    const stop = ctx.on('plugin-manager/operation', operation => {
+      if (operation.phase !== 'settled') return
+      const target = operation.target
+      const entry = target && operation.reason === 'plugin' && [...ctx.loader.entries()].find(entry => entry.id === target)
+      const isInterface = interfacePackages.includes(target ?? '') || entry && interfacePackages.includes(entry.options.name)
+      if (entry && isInterface && operation.enabled && operation.application === 'overridden') {
+        ctx.logger.warn('DSH 未启用界面组件 %s（运行时关闭=%s，条目关闭=%s，激活状态=%s）',
+          entry.id, entry.disabled, entry.options.disabled, entry.fiber?.state ?? '未挂载')
+      }
+      const interfaceEnabled = isInterface && operation.enabled === true
+        && (operation.application === 'applied' || operation.application === 'restart-required')
+      if (!deferred && !interfaceEnabled) return
+      deferred = false
+      schedule()
+    })
+    schedule()
+    return () => { stop(); clearImmediate(timer) }
   })
 }

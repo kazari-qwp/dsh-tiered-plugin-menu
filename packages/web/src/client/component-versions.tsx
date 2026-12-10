@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { PluginDetailProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { coreRegistrationRequestPrefix, type CoreRegistrationStatus } from 'dsh-tiered-plugin-core/remote-contract'
 import { coalesce } from './refresh.ts'
+
+export type ComponentRemote = Pick<TypertClientRemote, '$on'> & Partial<Pick<TypertClientRemote, 'pluginManager' | 'tieredCoreRegistration'>>
 
 const names: Record<string, string> = {
   'dsh-tiered-plugin-core': '共享核心',
@@ -12,20 +14,21 @@ const names: Record<string, string> = {
 }
 
 export function ComponentVersions({ subject, remote, open }: PluginDetailProps & {
-  remote: TypertClientRemote; open: (name: string) => void
+  remote: ComponentRemote; open: (name: string) => void
 }) {
   const packageName = subject.kind === 'bundle' ? subject.pkg.name : ''
   return names[packageName] ? <Versions packageName={packageName} remote={remote} open={open} /> : null
 }
 
-function Versions({ packageName, remote, open }: { packageName: string; remote: TypertClientRemote; open: (name: string) => void }) {
+function Versions({ packageName, remote, open }: { packageName: string; remote: ComponentRemote; open: (name: string) => void }) {
   const [packages, setPackages] = useState<{ name: string; version?: string }[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
     const refresh = async () => {
       try {
-        const result = await remote.pluginManager.listBundles()
+        const result = await remote.pluginManager?.listBundles()
+        if (!result) return
         if (!result.ok) throw new Error(result.error.message)
         if (active) {
           setPackages(result.value.filter(pkg => pkg.installed && names[pkg.name]
@@ -73,7 +76,7 @@ const failureText = {
   overridden: '共享核心启用被当前配置覆盖',
 }
 
-function Registration({ remote }: { remote: TypertClientRemote }) {
+export function Registration({ remote, fallback = null }: { remote: ComponentRemote; fallback?: ReactNode }) {
   const [status, setStatus] = useState<CoreRegistrationStatus | null>(null)
   const [refreshAttempt, requestRefresh] = useState(0)
   const [retrying, setRetrying] = useState(false)
@@ -105,7 +108,8 @@ function Registration({ remote }: { remote: TypertClientRemote }) {
     setRetrying(true)
     setRetryError('')
     try {
-      const result = await remote.tieredCoreRegistration.retry()
+      const result = await remote.tieredCoreRegistration?.retry()
+      if (!result) throw new Error('共享核心登记接口暂不可用')
       if (!result.ok) throw new Error(result.error.message)
       setStatus(result.value)
       requestRefresh(attempt => attempt + 1)
@@ -114,12 +118,15 @@ function Registration({ remote }: { remote: TypertClientRemote }) {
     } finally { setRetrying(false) }
   }
 
-  if (!status) return null
+  if (!status) return fallback
   if (status.state === 'working') return <p role="status">
     {phaseText[status.phase]}{status.attempt && status.attempt.total > 1 && `（安装源 ${status.attempt.index}/${status.attempt.total}）`}
   </p>
-  if (status.application === 'applied') return <p role="status">共享核心登记完成。</p>
-  if (status.application === 'restart-required') return <p role="status">核心已安装，请重启 Harness 完成组件加载。原有配置会保留。</p>
+  if (status.application === 'applied') return fallback ?? <p role="status">共享核心登记完成。</p>
+  if (status.application === 'restart-required') return <p role="status" title={status.reason}>
+    核心已安装，请重启 Harness 完成组件加载。原有配置会保留。
+    {status.reason === 'package-moved' && '安装路径已变更，当前进程仍使用旧路径。'}
+  </p>
   return <>
     <p role="alert">{failureText[status.application]}{status.reason && `（${status.reason}）`}</p>
     <button type="button" disabled={retrying} onClick={() => void retry()}>重试登记</button>

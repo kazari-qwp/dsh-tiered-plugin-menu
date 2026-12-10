@@ -34,8 +34,11 @@ export type CoreRegistrationStatus =
 
 export interface CoreRegistrationRemote {
   status(): Promise<RemoteResult<CoreRegistrationStatus | null>>
+  startup(): Promise<RemoteResult<CoreStartup | null>>
   retry(): Promise<RemoteResult<CoreRegistrationStatus | null>>
 }
+
+export type CoreStartup = { state: 'starting' | 'ready' } | { state: 'failed'; reason: string }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap {
@@ -91,7 +94,7 @@ export const remoteContribution: TypertRemoteContribution = {
 // The version page can query this before the main Core service is mounted.
 export const coreRegistrationContribution: TypertRemoteContribution = {
   package: 'dsh-tiered-plugin-core',
-  descriptors: ['status', 'retry'].map(method => ({
+  descriptors: ['status', 'startup', 'retry'].map(method => ({
     id: `tieredCoreRegistration/${method}`, service: 'tieredCoreRegistration', namespace: 'tieredCoreRegistration', method,
     invocation: { kind: 'direct' }, parameters: [], cancellation: { parameter: 'signal' }, result: { mode: 'src-json' },
   })),

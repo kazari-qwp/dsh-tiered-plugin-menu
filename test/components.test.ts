@@ -1,15 +1,63 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { mountWorkspaces } from './workspaces.ts'
 import * as menu from '../packages/core/src/index.ts'
+import { manageCoreUpdates } from '../packages/core/src/components.ts'
 import { childScope, clientScope, type Scope } from '../packages/core/src/shared.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
+
+test('core registration follows a native interface row enable outside the HMR transaction', async () => {
+  mkdirSync('work', { recursive: true })
+  const directory = resolve(mkdtempSync('work/core-registration-'))
+  const ctx = new Context()
+  const executing = new AsyncLocalStorage<boolean>()
+  const core = 'dsh-tiered-plugin-core'
+  const web = 'dsh-tiered-plugin-menu'
+  const manifest = (registered: boolean) => writeFileSync(resolve(directory, 'package.json'), JSON.stringify({
+    name: 'test-profile', dependencies: registered ? { [core]: '*' } : {},
+    dsh: { profile: { bundles: registered ? [web, core] : [web] } },
+  }))
+  const installs: { spec: string; inTransaction: boolean | undefined }[] = []
+  manifest(true)
+  try {
+    ctx.provide('hmr', { executing } as never)
+    ctx.provide('profileContext', { dir: directory } as never)
+    ctx.provide('loader', { entries: () => [{ id: 'include:tiered-plugin-menu', options: { name: web } }] } as never)
+    ctx.provide('pluginManager', { async installBundle(spec: string) {
+      installs.push({ spec, inTransaction: executing.getStore() })
+      manifest(true)
+      return { application: 'applied' }
+    } } as never)
+    manageCoreUpdates(ctx)
+    await nextTurn()
+    assert.equal(installs.length, 0)
+    manifest(false)
+    const emit = (target: string, enabled: boolean, application = 'applied') => ctx.emit('plugin-manager/operation', {
+      target, enabled, application, phase: 'settled', reason: 'plugin', stage: 'enable',
+    } as never)
+    emit('include:unrelated', true)
+    emit('include:tiered-plugin-menu', false)
+    emit('include:tiered-plugin-menu', true, 'overridden')
+    await nextTurn()
+    assert.equal(installs.length, 0)
+    executing.run(true, () => {
+      emit('include:tiered-plugin-menu', true)
+      emit('include:tiered-plugin-menu', true)
+    })
+    await nextTurn()
+    assert.equal(installs.length, 1)
+    assert.match(installs[0]!.spec, /^dsh-tiered-plugin-core@/)
+    assert.equal(installs[0]!.inTransaction, undefined)
+  } finally { await ctx.fiber.dispose() }
+})
 
 test('package switches, component switches and dependency confirmation use the same independent instances', { timeout: 15000 }, async () => {
   mkdirSync('work', { recursive: true })

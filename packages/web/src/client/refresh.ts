@@ -11,7 +11,7 @@ export function rowReader(api: MenuRemote) {
     let request = pending.get(key)
     if (!request) {
       request = api.list(scope).then(result => {
-        if (!result.ok) throw new Error(result.error.message)
+        if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
         return result.value
       }).finally(() => { if (pending.get(key) === request) pending.delete(key) })
       pending.set(key, request)

@@ -1,6 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { installFetchBridge } from './fetch-bridge.ts'
-export { Config, tieredManagerFrontend } from 'dsh-tiered-plugin-core'
+
+// Keep this entry loadable before the Core host starts so its UI can report
+// missing, pending or failed backend activation.
+export const Config = z.object({ dataFile: z.string() })
+export const tieredManagerFrontend = true
 export const inject: string[] = []
 export const name = 'tiered-plugin-menu'
 export function apply(ctx: Context): void {

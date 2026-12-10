@@ -4,7 +4,8 @@ import { createElement } from 'react'
 import { act, create } from 'react-test-renderer'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { ComponentVersions } from '../packages/web/src/client/component-versions.tsx'
-import type { CoreRegistrationStatus } from '../packages/core/src/remote-contract.ts'
+import { MenuAvailability } from '../packages/web/src/client/menu-availability.tsx'
+import type { CoreRegistrationStatus, MenuRemote } from '../packages/core/src/remote-contract.ts'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -83,5 +84,30 @@ test('component versions render native registration progress, failure, retry and
     await act(() => native.emit('plugin-manager/changed'))
     assert.match(JSON.stringify(tree.toJSON()), /核心已安装，请重启 Harness 完成组件加载/)
   } finally { if (tree) await act(async () => tree.unmount()) }
+  assert.ok(native.empty())
+})
+
+test('a missing menu endpoint displays the real restart requirement and waits before mounting the tabs', async () => {
+  const native = events()
+  let ready = false
+  const api = { async settings() {
+    if (!ready) throw new Error('transport failure for /api/tieredPluginMenu/settings: HTTP 404')
+    return { ok: true }
+  } } as unknown as MenuRemote
+  const remote = {
+    $on: native.on,
+    tieredCoreRegistration: { async status() {
+      return { ok: true, value: { state: 'finished', application: 'restart-required', reason: 'package-moved' } }
+    } },
+  } as unknown as TypertClientRemote
+  let tree: ReturnType<typeof create> | undefined
+  try {
+    await act(async () => { tree = create(createElement(MenuAvailability, { api, remote, children: '菜单列表' })) })
+    assert.match(JSON.stringify(tree!.toJSON()), /请重启 Harness/)
+    assert.doesNotMatch(JSON.stringify(tree!.toJSON()), /HTTP 404|菜单列表/)
+    ready = true
+    await act(() => native.emit('plugin-manager/changed'))
+    assert.equal(tree!.toJSON(), '菜单列表')
+  } finally { if (tree) await act(async () => tree!.unmount()) }
   assert.ok(native.empty())
 })

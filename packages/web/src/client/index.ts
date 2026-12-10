@@ -13,8 +13,9 @@ import { createMenuState, MenuOverlay, NewSessionButton, SessionButton } from '.
 import { createElement, useEffect, useState, type ReactElement } from 'react'
 import { ContextClient, ActiveSession, RegisteredSettings } from './context-client.tsx'
 import type { PluginRow, Scope } from 'dsh-tiered-plugin-core/shared'
-import { ComponentVersions } from './component-versions.tsx'
+import { ComponentVersions, type ComponentRemote } from './component-versions.tsx'
 import { coalesce, rowReader } from './refresh.ts'
+import { menuEndpointUnavailable } from './menu-availability.tsx'
 
 export const inject = ['slots', 'remote']
 
@@ -28,17 +29,24 @@ export async function apply(ctx: Context): Promise<void> {
   const remote = ctx.get('remote') as TypertClientRemote
   const unmount = await remote.$mount(remoteContribution)
   ctx.effect(() => unmount)
-  ctx.inject(['remote.pluginManager', 'pluginNavigation'], async child => {
-    try {
-      const stop = await remote.$mount(coreRegistrationContribution)
-      child.effect(() => stop)
-    } catch (error) { child.logger.debug('共享核心登记状态接口暂不可用：%s', error) }
+  try {
+    const stop = await remote.$mount(coreRegistrationContribution)
+    ctx.effect(() => stop)
+  } catch (error) { ctx.logger.debug('共享核心登记状态接口暂不可用：%s', error) }
+  // Resolve optional namespaces by service key. Access through the main Remote
+  // object is scoped to the caller's declared Cordis injections.
+  const components: ComponentRemote = {
+    $on: (event, listener) => remote.$on?.(event, listener) ?? (() => {}),
+    get pluginManager() { return ctx.get('remote.pluginManager') as ComponentRemote['pluginManager'] },
+    get tieredCoreRegistration() { return ctx.get('remote.tieredCoreRegistration') as ComponentRemote['tieredCoreRegistration'] },
+  }
+  ctx.inject(['remote.pluginManager', 'pluginNavigation'], child => {
     child.effect(() => child.slots.inject('plugins.detail.section', () => child.slots.register({
       name: 'plugins.detail.section', id: 'tiered-plugin-menu.component-versions',
-      inject: () => ({ remote, open: (name: string) => child.pluginNavigation.openBundle(name) }),
+      inject: () => ({ remote: components, open: (name: string) => child.pluginNavigation.openBundle(name) }),
     }, ComponentVersions)))
   })
-  ctx.inject(['remote.tieredPluginMenu', 'pluginNavigation'], child => {
+  ctx.inject(['remote.tieredPluginMenu'], child => {
     const api = (child.get('remote') as TypertClientRemote).tieredPluginMenu
     const menu = createMenuState()
     const controllers = new Map<string, ContextClient>()
@@ -98,7 +106,11 @@ export async function apply(ctx: Context): Promise<void> {
       }
       let live = true
       mounted.effect(() => () => { live = false })
-      discover = coalesce(async () => { if (live) await sync() })
+      discover = coalesce(async () => {
+        if (!live) return
+        try { await sync() }
+        catch (error) { if (!menuEndpointUnavailable(error)) throw error }
+      })
       if (modules) mounted.effect(() => modules.entries.state.subscribe(() => {
         if (!modules.entries.state.getSnapshot().syncing) void discover().catch(error => mounted.logger.error(error))
       }))
@@ -118,19 +130,23 @@ export async function apply(ctx: Context): Promise<void> {
         let live = true
         const update = () => { if (live) setBinding(binding()) }
         listeners.add(update)
-        void discover().then(update)
+        void discover().then(update).catch(error => child.logger.error(error))
         return () => { live = false; listeners.delete(update) }
       }, [row.id, row.config])
       const fallback = createElement(NativeSettings, { api, row, scope, ui, onSaved: discover })
       return controller ? createElement(RegisteredSettings, { key: revision, controller, row, scope, fallback }) : fallback
     }
     const ui = {
+      remote: components,
       copyText: writeClipboard,
       Artwork: PluginArtworkDefault,
       Settings,
       changed() { rows.invalidate(); void discover().catch(error => child.logger.error(error)) },
       subscribe(listener: () => void) { stateListeners.add(listener); return () => { stateListeners.delete(listener) } },
-      openDetails(packageName: string) { menu.close(); child.pluginNavigation.openBundle(packageName) },
+      openDetails(packageName: string) {
+        const navigation = child.get('pluginNavigation')
+        if (navigation) { menu.close(); navigation.openBundle(packageName) }
+      },
     }
     child.effect(() => child.slots.inject('settings.section', () => child.slots.register({
       name: 'settings.section', id: 'tiered-plugin-menu', order: 46,

@@ -3,6 +3,8 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { MenuRemote } from 'dsh-tiered-plugin-core/remote-contract'
 import { childScope, isClientScope, scopeKey, type PluginRow, type Scope, type ChangePlan, type ChangeMode, type ResourceKind } from 'dsh-tiered-plugin-core/shared'
 import { ResourcePanel } from './resources.tsx'
+import { MenuAvailability } from './menu-availability.tsx'
+import type { ComponentRemote } from './component-versions.tsx'
 
 export const labels = { client: '客户端', workspace: '工作区', session: '会话' }
 export function value<T>(result: RemoteResult<T>): T {
@@ -17,6 +19,7 @@ export interface MenuUi {
   changed?(): void
   subscribe?(listener: () => void): () => void
   copyText?(text: string): Promise<boolean>
+  remote?: ComponentRemote
 }
 type MenuProps = { api: MenuRemote; Page: PageType; ui: MenuUi }
 export const modes = [{ value: 'inherit', label: '继承' }, { value: 'on', label: '启用' }, { value: 'off', label: '关闭' }] as const
@@ -264,6 +267,13 @@ export function ScopeTabs(props: MenuProps & { scope: Scope; sessionId?: string 
 }
 
 export function LevelSettings({ api, ui }: Pick<MenuProps, 'api' | 'ui'>) {
+  return <section className="tiered-menu"><style>{styles}</style>
+    <h2>分级插件菜单</h2>
+    <MenuAvailability api={api} remote={ui.remote} subscribe={ui.subscribe}><LevelControls api={api} ui={ui} /></MenuAvailability>
+  </section>
+}
+
+function LevelControls({ api, ui }: Pick<MenuProps, 'api' | 'ui'>) {
   const [enabled, setEnabled] = useState<boolean>()
   const [isolation, setIsolation] = useState<boolean>()
   const [busy, setBusy] = useState(false)
@@ -291,8 +301,7 @@ export function LevelSettings({ api, ui }: Pick<MenuProps, 'api' | 'ui'>) {
       setNotice('已保存，重启 DSH 后生效')
     } catch (error) { setNotice(String(error)) } finally { setBusy(false) }
   }
-  return <section className="tiered-menu"><style>{styles}</style>
-    <h2>分级插件菜单</h2>
+  return <>
     <div className="tiered-tree-setting">
       <div><label htmlFor="tiered-workspace-tree">按工作区树继承</label>
         <p className="tiered-hint">按目录层级逐级继承上级工作区的插件配置。关闭时，各工作区直接继承客户端。</p>
@@ -310,12 +319,16 @@ export function LevelSettings({ api, ui }: Pick<MenuProps, 'api' | 'ui'>) {
         onClick={() => void toggleIsolation()}><span /></button>
     </div>
     {notice && <p role="status">{notice}</p>}
-  </section>
+  </>
 }
 
 export interface MenuTarget { scope: Scope }
 
 export function ScopeContent({ api, Page, ui, scope }: MenuProps & { scope: Scope }) {
+  return <MenuAvailability api={api} remote={ui.remote} subscribe={ui.subscribe}><ScopeResources api={api} Page={Page} ui={ui} scope={scope} /></MenuAvailability>
+}
+
+function ScopeResources({ api, Page, ui, scope }: MenuProps & { scope: Scope }) {
   const sessionId = scope.level === 'session' ? scope.id : null
   const [kind, setKind] = useState<ResourceKind>('plugin')
   const id = useId()
@@ -353,6 +366,7 @@ const styles = `
 .tiered-conversation { display: flex; flex-direction: column; padding: 24px; overflow: hidden; height: 100%; box-sizing: border-box; }
 .tiered-menu { color: var(--dsw-alias-label-primary, #ededee); font: inherit; line-height: 1.6; }
 .tiered-menu .tiered-resource-layout { display: flex; flex: 1; min-height: 0; gap: 24px; }
+.tiered-menu .tiered-availability { min-width: 0; overflow-wrap: anywhere; }
 .tiered-menu .tiered-resource-tabs { display: flex; flex-direction: column; gap: 4px; width: 112px; flex-shrink: 0; padding-right: 16px; border-right: 1px solid var(--dsw-alias-border-l3, #ffffff16); }
 .tiered-menu .tiered-resource-tabs button { border: 0; border-radius: 7px; background: transparent; color: inherit; padding: 8px 12px; text-align: left; white-space: nowrap; }
 .tiered-menu .tiered-resource-tabs button[aria-selected="true"] { background: var(--dsw-alias-interactive-bg-hover, #ffffff12); font-weight: 600; }

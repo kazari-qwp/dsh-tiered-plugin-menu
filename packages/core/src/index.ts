@@ -6,6 +6,7 @@ import z from '@deepseek-ai/schemastery'
 import { PluginManager } from './manager.ts'
 import { ConfigStore } from './store.ts'
 import { remoteContribution } from './remote-contract.ts'
+import { reportCoreStartup } from './startup-state.ts'
 import type { Scope, PluginConfig, ChangeMode } from './shared.ts'
 
 export { PluginManager } from './manager.ts'
@@ -54,6 +55,18 @@ class MenuService extends TypertRemoteService {
 }
 
 async function mount(ctx: Context, config: { dataFile: string }): Promise<void> {
+  const clearStarting = reportCoreStartup(ctx.root, { state: 'starting' })
+  ctx.effect(() => clearStarting)
+  try { await start(ctx, config) }
+  catch (error) {
+    reportCoreStartup(ctx.root, { state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+    throw error
+  }
+  const clearReady = reportCoreStartup(ctx.root, { state: 'ready' })
+  ctx.effect(() => clearReady)
+}
+
+async function start(ctx: Context, config: { dataFile: string }): Promise<void> {
   const manager = new PluginManager(ctx, new ConfigStore(config.dataFile))
   ctx.provide('tieredPlugins', manager)
   ctx.effect(() => () => manager.dispose())
