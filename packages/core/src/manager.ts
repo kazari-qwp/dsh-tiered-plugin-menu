@@ -1,3 +1,4 @@
+import { contextRoot } from './context-root.ts'
 import { Context, Inject, Service, resolveConfig, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -1157,7 +1158,7 @@ export class PluginManager {
       if (entry && (entries.has(entry) || entry.parent.tree === this.runtime)) continue
       for (const name of Object.keys(fiber.inject)) required.add(name)
     }
-    const labels = this.ctx.root[Context.isolate]
+    const labels = contextRoot(this.ctx)[Context.isolate]
     for (const name of required) {
       const candidates = candidatesFor(clientScope, name)
       if (candidates.length !== 1) continue
@@ -1289,8 +1290,8 @@ export class PluginManager {
       catch (error) { errors.push(error) }
     }
     for (const [name, original] of this.hostLabels) {
-      if (original) Object.defineProperty(this.ctx.root[Context.isolate], name, original)
-      else delete this.ctx.root[Context.isolate][name]
+      if (original) Object.defineProperty(contextRoot(this.ctx)[Context.isolate], name, original)
+      else delete contextRoot(this.ctx)[Context.isolate][name]
     }
     for (const { entry, owner, isolation, restore, running, disabled } of clients) {
       try {
@@ -1298,7 +1299,7 @@ export class PluginManager {
         entry.ctx[Context.isolate] = isolation
         delete (entry.ctx as Context & { [routing]?: unknown })[routing]
         // 菜单单独卸载时，把客户端入口交回 DSH；应用退出无需重启入口。
-        if (this.ctx.root.fiber.state === 2 && running) { await entry.update({ disabled }); await entry.fiber?.await() }
+        if (contextRoot(this.ctx).fiber.state === 2 && running) { await entry.update({ disabled }); await entry.fiber?.await() }
         else entry.options.disabled = disabled
       } catch (error) { errors.push(error) } finally { await disposeFiber(owner) }
     }

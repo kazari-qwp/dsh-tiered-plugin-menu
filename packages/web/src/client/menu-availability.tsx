@@ -10,8 +10,18 @@ export function menuEndpointUnavailable(error: unknown): boolean {
   return typeof message === 'string' && /\/api\/tieredPluginMenu\/[^\s]+: HTTP 404\b/.test(message)
 }
 
-async function optional<T>(read: () => Promise<{ ok: true; value: T } | { ok: false }> | undefined): Promise<T | undefined> {
-  try { const result = await read(); if (result?.ok) return result.value } catch { /* Mixed component versions may lack this endpoint. */ }
+async function optional<T>(read: () => Promise<{ ok: true; value: T } | { ok: false; error: { code: string; message: string } }> | undefined): Promise<T | undefined> {
+  try {
+    const result = await read()
+    if (result?.ok) return result.value
+    if (result) throw result.error
+  } catch (error) {
+    // Older components may not expose these optional diagnostic endpoints.
+    const failure = error as { code?: string; message?: string } | null
+    if (/\/api\/(tieredCoreRegistration|pluginManager)\/[^\s]+: HTTP 404\b/.test(failure?.message ?? '')) return
+    if (failure?.code === 'gateway/internal') throw new Error(`gateway/internal · ${failure.message}`)
+    if (failure?.message?.includes('gateway/internal')) throw error
+  }
 }
 
 type Availability = { state: 'checking' } | { state: 'ready' }
@@ -59,8 +69,14 @@ export function MenuAvailability({ api, remote, subscribe, children }: {
         if (!result.ok) throw result.error
         next = { state: 'ready' }
       } catch (error) {
-        next = menuEndpointUnavailable(error) ? await diagnose(remote)
-          : { state: 'blocked', message: (error as { message?: string } | null)?.message ?? String(error), preferDiagnostic: true }
+        if (menuEndpointUnavailable(error)) {
+          try { next = await diagnose(remote) }
+          catch (diagnostic) {
+            next = { state: 'blocked', message: `共享核心诊断失败。${diagnostic instanceof Error ? diagnostic.message : String(diagnostic)}`, preferDiagnostic: true }
+          }
+        } else {
+          next = { state: 'blocked', message: (error as { message?: string } | null)?.message ?? String(error), preferDiagnostic: true }
+        }
       }
       if (!active) return
       setAvailability(next)

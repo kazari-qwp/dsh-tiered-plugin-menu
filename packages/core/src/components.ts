@@ -1,3 +1,4 @@
+import { contextRoot } from './context-root.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { readProfileManifest } from '@deepseek-ai/dsh-app-boot'
@@ -20,8 +21,8 @@ const registrations = registrationGlobal[registrationKey] ??= new WeakMap()
 class CoreRegistrationService extends TypertRemoteService {
   static inject = ['pluginManager', 'profileContext']
   constructor(ctx: Context) { super(ctx, 'tieredCoreRegistration') }
-  status() { return registrations.get(this.ctx.root) ?? null }
-  startup() { return readCoreStartup(this.ctx.root) }
+  status() { return registrations.get(contextRoot(this.ctx)) ?? null }
+  startup() { return readCoreStartup(contextRoot(this.ctx)) }
   retry() {
     const status = this.status()
     if (status?.state !== 'finished' || status.application === 'applied' || status.application === 'restart-required') return status
@@ -40,7 +41,7 @@ export async function exposeCoreRegistration(ctx: Context): Promise<void> {
 }
 
 function startRegistration(ctx: Context, installed: boolean): void {
-  const root = ctx.root
+  const root = contextRoot(ctx)
   if (registrations.get(root)?.state === 'working') return
   registrations.set(root, { state: 'working', phase: installed ? 'enabling' : 'waiting' })
   const requestId = `${coreRegistrationRequestPrefix}${randomUUID()}` as PluginInstallRequestId

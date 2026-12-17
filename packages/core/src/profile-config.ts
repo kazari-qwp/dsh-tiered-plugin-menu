@@ -1,3 +1,4 @@
+import { contextRoot } from './context-root.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { loadOptionalPatches, readProfilePatches, reconcileProfilePatches } from '@deepseek-ai/dsh-app-boot'
@@ -43,10 +44,10 @@ export async function saveInactiveConfig(ctx: Context, options: EntryOptions, co
     } })
     await writeFileAtomic(profile.patchPath, String(document), { mode: 0o600 })
     try {
-      await reconcileProfilePatches(ctx.root, readProfilePatches('dsh', profile), 'dsh')
+      await reconcileProfilePatches(contextRoot(ctx), readProfilePatches('dsh', profile), 'dsh')
     } catch (error) {
       await writeFileAtomic(profile.patchPath, before, { mode: 0o600 })
-      await reconcileProfilePatches(ctx.root, readProfilePatches('dsh', profile), 'dsh')
+      await reconcileProfilePatches(contextRoot(ctx), readProfilePatches('dsh', profile), 'dsh')
       throw error
     }
   }

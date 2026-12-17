@@ -59,12 +59,12 @@
     }
   },
   "name": "dsh-tiered-plugin-core",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "DSH 分级配置共享核心：继承、实例隔离、MCP 与 Skill 管理。",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/cordis-plugin-loader": "1.1.0",
-    "@deepseek-ai/cosmokit": "1.9.0",
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis-plugin-loader": "^1.1.0",
+    "@deepseek-ai/cosmokit": "^1.9.0",
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-app-boot": "*",
     "@deepseek-ai/dsh-config-editor": "*",
@@ -75,7 +75,7 @@
     "@deepseek-ai/dsh-typert-protocol": "*",
     "@deepseek-ai/dsh-typert-registry": "*",
     "@deepseek-ai/dsh-workspace": "*",
-    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/schemastery": "^3.19.0",
     "@deepseek-ai/dsh-atomic-write": "*"
   },
   "keywords": [

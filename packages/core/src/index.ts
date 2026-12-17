@@ -1,3 +1,4 @@
+import { contextRoot } from './context-root.ts'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -55,14 +56,14 @@ class MenuService extends TypertRemoteService {
 }
 
 async function mount(ctx: Context, config: { dataFile: string }): Promise<void> {
-  const clearStarting = reportCoreStartup(ctx.root, { state: 'starting' })
+  const clearStarting = reportCoreStartup(contextRoot(ctx), { state: 'starting' })
   ctx.effect(() => clearStarting)
   try { await start(ctx, config) }
   catch (error) {
-    reportCoreStartup(ctx.root, { state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+    reportCoreStartup(contextRoot(ctx), { state: 'failed', reason: error instanceof Error ? error.message : String(error) })
     throw error
   }
-  const clearReady = reportCoreStartup(ctx.root, { state: 'ready' })
+  const clearReady = reportCoreStartup(contextRoot(ctx), { state: 'ready' })
   ctx.effect(() => clearReady)
 }
 
@@ -90,11 +91,11 @@ const hosts = globalHosts[hostKey] ??= new WeakMap<Context, HostLease>()
 export async function acquireCore(ctx: Context, config: { dataFile?: string } = {}): Promise<PluginManager> {
   const core = ctx.get('tieredCore')
   if (core) return core.acquire(ctx, config)
-  return acquire(ctx, config, ctx.root)
+  return acquire(ctx, config, contextRoot(ctx))
 }
 
 async function acquire(ctx: Context, config: { dataFile?: string }, owner: Context): Promise<PluginManager> {
-  const root = ctx.root
+  const root = contextRoot(ctx)
   let host = hosts.get(root)
   if (host?.closing) { await host.closing; return acquire(ctx, config, owner) }
   if (host && config.dataFile && config.dataFile !== host.dataFile) throw new Error('分级核心已经使用另一个配置文件')
@@ -126,7 +127,7 @@ export async function apply(ctx: Context, config: { dataFile?: string } = {}): P
 
 export function applyHost(ctx: Context, config: { dataFile?: string } = {}): void {
   // The host owns the backend; interface components hold leases. This also
-  // works in TUI, where plugins cannot mount children directly on ctx.root.
+  // works in TUI, where plugins cannot mount children directly on the root context.
   ctx.provide('tieredCore', {
     acquire: (consumer, local = {}) => acquire(consumer, { dataFile: config.dataFile ?? local.dataFile }, ctx),
   })

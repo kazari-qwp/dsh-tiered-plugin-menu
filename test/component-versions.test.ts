@@ -9,6 +9,24 @@ import type { CoreRegistrationStatus, MenuRemote } from '../packages/core/src/re
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
+test('missing menu routes surface registration errors instead of suggesting a restart', async () => {
+  const native = events()
+  const api = { async settings() { throw new Error('/api/tieredPluginMenu/settings: HTTP 404') } } as unknown as MenuRemote
+  const remote = {
+    $on: native.on,
+    tieredCoreRegistration: {
+      async startup() { return { ok: false, error: { code: 'gateway/internal', message: 'cannot get property "root" without inject' } } },
+    },
+  } as unknown as TypertClientRemote
+  let tree!: ReturnType<typeof create>
+  await act(async () => { tree = create(createElement(MenuAvailability, { api, remote, children: '菜单列表' })) })
+  try {
+    assert.match(JSON.stringify(tree.toJSON()), /gateway\/internal.*root.*without inject/)
+    assert.doesNotMatch(JSON.stringify(tree.toJSON()), /重启|菜单列表/)
+  } finally { await act(async () => tree.unmount()) }
+  assert.ok(native.empty())
+})
+
 const subject = {
   kind: 'bundle' as const,
   pkg: { name: 'dsh-tiered-plugin-menu', installed: true, enabled: true, official: false, availability: 'profile' as const, rows: [] },
@@ -96,7 +114,9 @@ test('a missing menu endpoint displays the real restart requirement and waits be
   } } as unknown as MenuRemote
   const remote = {
     $on: native.on,
-    tieredCoreRegistration: { async status() {
+    tieredCoreRegistration: { async startup() {
+      throw Object.assign(new Error('transport failure for /api/tieredCoreRegistration/startup: HTTP 404'), { code: 'gateway/internal' })
+    }, async status() {
       return { ok: true, value: { state: 'finished', application: 'restart-required', reason: 'package-moved' } }
     } },
   } as unknown as TypertClientRemote

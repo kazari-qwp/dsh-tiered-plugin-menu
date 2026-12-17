@@ -4,6 +4,20 @@
 
 This guide covers generic compatibility mechanisms, limits, author declarations and historical evidence. Each report applies to its stated versions and scenarios, not every feature or plugin combination.
 
+## DSH Web 冷启动 / Web cold start
+
+菜单在 Cordis 4.2 通过 `Symbol.for('cordis.root')` 读取根上下文，在 4.1 回退到 `ctx.root`。这涵盖核心登记、共享实例、配置同步和卸载。若登记接口返回内部错误，Web 面板会显示错误原因。
+
+The menu reads the root context through the Cordis 4.2 symbol and falls back to `ctx.root` on 4.1. This covers registration, shared instances, configuration updates and teardown. The Web panel surfaces internal registration errors.
+
+在仓库外单独安装目标 DSH，用对应的 Node 在仓库根目录运行以下命令。测试用临时配置启动本机 Web 服务，检查登记状态、核心就绪、设置和列表接口。请使用自己构建的包。
+
+Install DSH outside this checkout and run from the repository root with the target Node version and trusted local builds. The test starts a loopback Web server with a temporary profile and checks registration, readiness, settings and listing.
+
+```sh
+node scripts/compatibility/menu-startup.mjs <dsh-package-directory> <core.tgz> <web.tgz>
+```
+
 ## 机制与范围 / Mechanisms and scope
 
 | 机制 / Mechanism | 行为及边界 / Behavior and limits |

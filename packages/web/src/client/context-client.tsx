@@ -1,3 +1,4 @@
+import { contextRoot } from '../../../core/src/context-root.ts'
 import { Context, Service, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import { createElement, useEffect, useState, type ComponentType, type ReactNode } from 'react'
@@ -194,7 +195,7 @@ export class ContextClient {
       const disabled = this.clientEnabled ? native.disabled : true
       try { await entry.update({ disabled: true }) }
       finally { native.restore() }
-      if (this.ctx.root.fiber.state === 2) { await entry.update({ disabled }); await entry.fiber?.await() }
+      if (contextRoot(this.ctx).fiber.state === 2) { await entry.update({ disabled }); await entry.fiber?.await() }
       else entry.options.disabled = disabled
     } else native?.restore()
   }
