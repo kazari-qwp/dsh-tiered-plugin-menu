@@ -15,8 +15,12 @@ The menu reads the root context through the Cordis 4.2 symbol and falls back to 
 Install DSH outside this checkout and run from the repository root with the target Node version and trusted local builds. The test starts a loopback Web server with a temporary profile and checks registration, readiness, settings and listing.
 
 ```sh
-node scripts/compatibility/menu-startup.mjs <dsh-package-directory> <core.tgz> <web.tgz>
+node scripts/compatibility/menu-startup.mjs <dsh-package-directory> <core.tgz> <web.tgz> [--tools | --ptc]
 ```
+
+`--tools` 在隔离实例里注册测试工具，并在 `tools/change` 监听器中读取新旧工具接口。`--ptc` 还会在支持 PTC 的 DSH 0.3 宿主中检查独立作用域的 `run_code` 注册和可见性，不执行程序。
+
+`--tools` registers an isolated test tool and checks both generations of the tools API inside a `tools/change` listener. On DSH 0.3 hosts with PTC, `--ptc` also checks scoped `run_code` registration and visibility without executing a program.
 
 ## 机制与范围 / Mechanisms and scope
 

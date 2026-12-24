@@ -527,12 +527,30 @@ export class ScopedServices {
   }
 }
 
+// DSH 0.3 exposes getAll instead of definitions and schemas.
+type ToolReader = Partial<Pick<Context['tools'], 'definitions' | 'schemas'>> & {
+  getAll?(scope?: Parameters<Context['tools']['get']>[1]): readonly ToolDefinition[]
+}
+
 class ToolsFacade extends Service {
   constructor(ctx: Context, private broker: ScopedServices, private owner: Owner, private root: Context) { super(ctx, 'tools'); forwardService(this, root, 'tools') }
   register(value: ToolDefinition, options?: ToolRegistrationOptions) { return this.broker.tool(this.ctx, this.owner, value, options) }
   get(name: string, scope?: any) { return this.broker.localTool(name, this.owner) ?? (this.root.get('tools') as Context['tools']).get(name, scope) }
-  definitions(scope?: any) { return (this.root.get('tools') as Context['tools']).definitions(scope) }
-  schemas(scope?: any) { return (this.root.get('tools') as Context['tools']).schemas(scope) }
+  getAll(scope?: Parameters<Context['tools']['get']>[1]) {
+    const tools = this.root.get('tools') as ToolReader
+    return tools.getAll?.(scope) ?? tools.definitions?.(scope) ?? []
+  }
+  definitions(...args: Parameters<Context['tools']['definitions']>) {
+    const tools = this.root.get('tools') as ToolReader
+    return tools.definitions?.(...args) ?? tools.getAll?.(args[0]) ?? []
+  }
+  schemas(...args: Parameters<Context['tools']['schemas']>) {
+    const tools = this.root.get('tools') as ToolReader
+    // Keep the legacy model-facing shape. Never expose executors or mutable host parameters.
+    return tools.schemas?.(...args) ?? this.definitions(...args).map(({ name, description, parameters, deferLoading }) => ({
+      name, description, parameters: structuredClone(parameters), ...(deferLoading === true ? { deferLoading } : {}),
+    }))
+  }
 }
 
 class CommandsFacade extends Service {

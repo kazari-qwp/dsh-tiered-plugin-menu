@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const [runtime, core, web] = process.argv.slice(2).map(file => resolve(file))
+const [runtime, core, web] = process.argv.slice(2, 5).map(file => resolve(file))
 assert.ok(runtime && core && web, 'Pass the CLI package directory and the Core and Web tarballs')
 const metadata = dir => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
 const cli = metadata(runtime)
@@ -24,6 +24,25 @@ for (const archive of [web, core]) {
   dependencies[manifest.name] = manifest.version
 }
 cpSync('node_modules/yaml', join(modules, 'yaml'), { recursive: true })
+const probePtc = process.argv.includes('--ptc')
+const probeTools = probePtc || process.argv.includes('--tools')
+if (probeTools) {
+  const name = 'tiered-tool-probe'
+  const dir = join(modules, name)
+  mkdirSync(dir)
+  dependencies[name] = '1.0.0'
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name, version: dependencies[name], type: 'module', main: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } },
+    peerDependencies: probePtc ? { '@deepseek-ai/dsh-scope': '*', '@deepseek-ai/dsh-tool-registry-ptc': '*' } : {},
+  }))
+  writeFileSync(join(dir, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: name, name }] }]))
+  cpSync(new URL('./tool-probe.mjs', import.meta.url), join(dir, 'index.js'))
+  if (probePtc) writeFileSync(join(dir, 'ptc'), '')
+  mkdirSync(join(home, 'plugins'))
+  writeFileSync(join(home, 'plugins/tiered-plugin-menu.json'), JSON.stringify({
+    version: 2, settings: { pluginIsolation: true }, configs: {}, children: {}, parents: {},
+  }))
+}
 const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...Object.keys(dependencies)]
 writeFileSync(join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-web', private: true, dependencies, dsh: { profile: { bundles } } }))
 for (const file of ['cordis.yml', 'cordis.patch.yml']) writeFileSync(join(profile, file), '[]\n')
@@ -56,6 +75,13 @@ try {
   assert.equal((await request('tieredCoreRegistration/startup')).state, 'ready')
   assert.equal(typeof (await request('tieredPluginMenu/settings')).pluginIsolation, 'boolean')
   assert.ok(Array.isArray(await request('tieredPluginMenu/list', { scope: { level: 'client', id: '' } })))
+  if (probeTools) {
+    const report = JSON.parse(readFileSync(join(home, 'tools-probe.json'), 'utf8'))
+    assert.equal(report.error, undefined, report.error)
+    assert.ok(report.observed && report.registered, JSON.stringify(report))
+    if (probePtc) assert.equal(report.runCode, true, JSON.stringify(report))
+    console.log('tools/change and scoped registration passed')
+  }
   console.log('DSH', cli.version, 'cold start, registration, settings and list passed')
 } finally {
   if (host.exitCode === null) host.kill()

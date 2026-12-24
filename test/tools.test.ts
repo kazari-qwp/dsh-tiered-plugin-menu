@@ -11,6 +11,36 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as menu from '../packages/core/src/index.ts'
 import { mountWorkspaces } from './workspaces.ts'
 import { mountPluginManagement } from './plugins.ts'
+import { ScopedServices } from '../packages/core/src/scoped-services.ts'
+
+test('tools/change listeners can read legacy schemas and definitions on a getAll-only host', async () => {
+  const ctx = new Context()
+  const scope = { id: 'A' }
+  const definition = {
+    name: 'lookup', description: 'Search', parameters: { type: 'object', properties: {} },
+    deferLoading: true, execute: async () => 'ok', output: { render: () => [] },
+  }
+  const registry = { getAll(viewer?: unknown) { return viewer === scope ? [definition] : [] } }
+  try {
+    ctx.provide('tools', registry as unknown as Context['tools'])
+    const owner = await new ScopedServices(ctx).mount(ctx.isolate('tools'), {
+      scope: { level: 'client', id: '' }, accepts: () => true, configKey: () => '',
+    })
+    const tools = owner.ctx.get('tools') as Context['tools'] & typeof registry
+    let calls = 0
+    ctx.on('tools/change', () => {
+      const [schema] = tools.schemas(scope)
+      assert.deepEqual(schema, { name: 'lookup', description: 'Search', parameters: definition.parameters, deferLoading: true })
+      assert.notEqual(schema!.parameters, definition.parameters)
+      assert.equal(tools.definitions(scope)[0], definition)
+      assert.equal(tools.getAll(scope)[0], definition)
+      assert.deepEqual(tools.schemas(), [])
+      calls++
+    })
+    ctx.emit('tools/change')
+    assert.equal(calls, 1)
+  } finally { await ctx.fiber.dispose() }
+})
 
 test('different plugins keep same-name tool schemas, executors and lifecycle separate across workspaces', async () => {
   const lab = resolve(mkdtempSync('work/tool-scopes-'))
@@ -23,6 +53,7 @@ test('different plugins keep same-name tool schemas, executors and lifecycle sep
   }
   writeFileSync(join(lab, 'package.json'), JSON.stringify({ name: 'test-profile', dependencies: Object.fromEntries(names.map(name => [name, '*'])) }))
   const definitions = new Map<string, ToolDefinition>()
+  const readers = new Map<string, Context['tools'] & { getAll: Context['tools']['definitions'] }>()
   const plugins = Object.fromEntries(names.map(name => [name, { inject: ['tools'], apply(ctx: Context, config: { field: string }) {
     const definition: ToolDefinition = {
       name: 'shared_lookup', description: `${name}:${config.field}`,
@@ -31,6 +62,7 @@ test('different plugins keep same-name tool schemas, executors and lifecycle sep
       execute: async args => `${name}:${(args as Record<string, string>)[config.field]}`,
     }
     definitions.set(`${name}:${config.field}`, definition)
+    readers.set(name, ctx.tools as Context['tools'] & { getAll: Context['tools']['definitions'] })
     ctx.tools.register(definition, { when: ({ agent }) => agent.id !== 'blocked' })
   } }]))
   const ctx = new Context()
@@ -66,9 +98,13 @@ test('different plugins keep same-name tool schemas, executors and lifecycle sep
     assert.deepEqual(tool(b.agent).output.render({}, 'B'), [{ type: 'text', text: 'lookup-two:B' }])
     const resolveTools = (agent: typeof a.agent) => ctx.tools.resolve({ agent, modelSelection: { provider: 'test', model: 'test' }, signal: new AbortController().signal })
     const admittedA = await resolveTools(a.agent), admittedB = await resolveTools(b.agent)
+    const reader = readers.get('lookup-one')!
+    assert.equal(reader.getAll(a.agent).find(t => t.name === 'shared_lookup'), tool(a.agent))
+    assert.deepEqual(reader.schemas(a.agent, admittedA), ctx.tools.schemas(a.agent, admittedA))
     await ctx.tieredPlugins.configure(wa, names[0]!, true, { field: 'changed' }, true)
     assert.equal(tool(a.agent), definitions.get('lookup-one:changed'))
     assert.equal(admittedA.view(a.agent).has('shared_lookup'), false)
+    assert.equal(readers.get('lookup-one')!.definitions(a.agent, admittedA).some(t => t.name === 'shared_lookup'), false)
     assert.equal(admittedB.view(b.agent).has('shared_lookup'), true)
     admittedA.dispose(); admittedB.dispose()
     const later = await ctx.agents.create({ sessionId: SessionId('later'), meta: { cwd: aPath } })
