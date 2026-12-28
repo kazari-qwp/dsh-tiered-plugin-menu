@@ -13,9 +13,27 @@ import * as temporary from 'dsh-temporary-messages'
 import * as menu from '../packages/core/src/index.ts'
 import { ConfigStore } from '../packages/core/src/store.ts'
 import { childScope, clientScope, type Scope } from '../packages/core/src/shared.ts'
-import { owningWorkspace, parentWorkspace } from '../packages/core/src/workspace-tree.ts'
+import { owningWorkspace, parentWorkspace, workspaceFolders } from '../packages/core/src/workspace-tree.ts'
 import { mountWorkspaces } from './workspaces.ts'
 import { mountPluginManagement } from './plugins.ts'
+
+test('workspace directories follow the current environment without treating peers as parents', () => {
+  const dirs = new Map([['a', '/repo/app'], ['b', '/repo/app/']])
+  const registry = {
+    environments: { mainDirectory: (id: string) => dirs.get(id)! },
+    list: () => [
+      { id: 'root', title: 'Legacy', path: '/repo' },
+      { id: 'one', title: 'One', defaultEnvironmentId: 'a' },
+      { id: 'two', title: 'Two', defaultEnvironmentId: 'b' },
+    ],
+  }
+  const folders = workspaceFolders(registry)
+  assert.equal(parentWorkspace('one', folders)?.id, 'root')
+  assert.equal(parentWorkspace('two', folders)?.id, 'root')
+  assert.equal(owningWorkspace('/repo/app/file', folders)?.id, 'one')
+  dirs.set('b', '/repo/app/sub')
+  assert.equal(parentWorkspace('two', workspaceFolders(registry))?.id, 'one')
+})
 
 test('workspace paths follow the native tree boundaries on Windows and POSIX', () => {
   for (const [paths, parent] of [

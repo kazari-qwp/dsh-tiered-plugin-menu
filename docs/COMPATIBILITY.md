@@ -15,8 +15,12 @@ The menu reads the root context through the Cordis 4.2 symbol and falls back to 
 Install DSH outside this checkout and run from the repository root with the target Node version and trusted local builds. The test starts a loopback Web server with a temporary profile and checks registration, readiness, settings and listing.
 
 ```sh
-node scripts/compatibility/menu-startup.mjs <dsh-package-directory> <core.tgz> <web.tgz> [--tools | --ptc]
+node scripts/compatibility/menu-startup.mjs <dsh-package-directory> <core.tgz> <web.tgz> [--tools | --ptc] [--workspace]
 ```
+
+`--workspace` 在临时目录中新建两层工作区和一个会话，依次删除工作区并检查会话归属。DSH 0.4 从默认环境读取工作区主目录，旧版本使用工作区的路径字段。
+
+`--workspace` creates nested workspaces and a session in the temporary profile and verifies ownership after each workspace deletion. DSH 0.4 uses the default environment’s main directory. Older hosts expose the path on the workspace.
 
 `--tools` 在隔离实例里注册测试工具，并在 `tools/change` 监听器中读取新旧工具接口。`--ptc` 还会在支持 PTC 的 DSH 0.3 宿主中检查独立作用域的 `run_code` 注册和可见性，不执行程序。
 

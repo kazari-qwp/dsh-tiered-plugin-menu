@@ -22,7 +22,7 @@ import type { ChangeResult } from '@deepseek-ai/dsh-plugin-manager'
 import { ScopedServices, scopedServiceNames } from './scoped-services.ts'
 import { isolateProvidedServices } from './isolation.ts'
 import { RuntimeTree } from './runtime-tree.ts'
-import { owningWorkspace, parentWorkspace } from './workspace-tree.ts'
+import { owningWorkspace, parentWorkspace, workspaceDirectory, workspaceFolders } from './workspace-tree.ts'
 import { ScopedPresets } from './scoped-presets.ts'
 import { ScopedModules } from './scoped-modules.ts'
 import { dependencyPlan, type DependencyNode } from './dependencies.ts'
@@ -366,13 +366,15 @@ export class PluginManager {
   }
 
   context(sessionId: string | null): MenuContext {
-    const workspaces = this.ctx.workspaceRegistry.list()
+    const registry = this.ctx.workspaceRegistry
+    const entries = registry.list()
+    const workspaces = workspaceFolders(registry, entries)
     // Session setup precedes agent/created and the workspace membership update.
     const cwd = sessionId ? this.ctx.sessions.get(SessionId(sessionId))?.header.cwd : undefined
-    const workspace = sessionId ? workspaces.find(w => w.sessionIds.includes(SessionId(sessionId)))
+    const workspace = sessionId ? entries.find(w => w.sessionIds.includes(SessionId(sessionId)))
       ?? (cwd ? owningWorkspace(cwd, workspaces) : undefined) : undefined
     return {
-      workspaces: workspaces.map(({ id, title, path }) => ({ id: String(id), title, path })),
+      workspaces,
       workspaceId: workspace ? String(workspace.id) : sessionId && !cwd ? this.sessionParents(sessionId)
         .find(scope => scope.level === 'workspace' && workspaces.some(workspace => workspace.id === scope.id))?.id ?? null : null,
     }
@@ -389,7 +391,8 @@ export class PluginManager {
   private async withSkillLookup<T>(scope: Scope, read: (options: SkillViewOptions) => Promise<T>): Promise<T> {
     const agent = scope.level === 'session' ? this.ctx.agents.get(SessionId(scope.id)) : undefined
     const workspaceId = scope.level === 'workspace' ? scope.id : scope.level === 'session' ? this.context(scope.id).workspaceId : undefined
-    const cwd = agent?.session.header.cwd ?? this.ctx.workspaceRegistry.list().find(item => item.id === workspaceId)?.path
+    const workspace = !agent?.session.header.cwd && workspaceId && this.ctx.workspaceRegistry.list().find(item => item.id === workspaceId)
+    const cwd = agent?.session.header.cwd ?? (workspace ? workspaceDirectory(this.ctx.workspaceRegistry, workspace) : undefined)
     if (agent) return read({ scope: agent, cwd })
     const preview = { [catalogScope]: ownScope(scope) }
     const presets = this.ctx.get('agentPresets') as Context['agentPresets'] | undefined
@@ -408,7 +411,7 @@ export class PluginManager {
     const id = (options.scope as { id?: string } | undefined)?.id
     if (id) return { level: 'session', id: String(id) }
     const cwd = options.cwd
-    const workspace = cwd && owningWorkspace(cwd, this.ctx.workspaceRegistry.list())
+    const workspace = cwd && owningWorkspace(cwd, workspaceFolders(this.ctx.workspaceRegistry))
     return workspace ? { level: 'workspace', id: String(workspace.id) } : clientScope
   }
 
@@ -429,7 +432,7 @@ export class PluginManager {
 
   private workspaceParent(scope: Scope): Scope {
     const parent = this.settings().inheritWorkspaceTree
-      ? parentWorkspace(scope.id, this.ctx.workspaceRegistry.list()) : undefined
+      ? parentWorkspace(scope.id, workspaceFolders(this.ctx.workspaceRegistry)) : undefined
     return parent ? { level: 'workspace', id: String(parent.id) } : clientScope
   }
 
@@ -878,9 +881,11 @@ export class PluginManager {
     registry.initializeDefault = async (...args) => created(await initializeDefault.apply(registry, args))
     registry.delete = async (...args) => {
       const workspace = registry.get(args[0])
+      // Deleting a workspace also removes its environment on DSH 0.4.
+      const directory = workspace && workspaceDirectory(registry, workspace)
       const deleted = await remove.apply(registry, args)
       if (deleted && workspace) {
-        const parent = owningWorkspace(workspace.path, registry.list())
+        const parent = directory ? owningWorkspace(directory, workspaceFolders(registry)) : undefined
         this.store.removeScope({ level: 'workspace', id: String(workspace.id) }, parent ? { level: 'workspace', id: String(parent.id) } : clientScope)
         await this.sync()
         for (const broker of this.services.values()) await broker.refresh()

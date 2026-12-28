@@ -75,6 +75,24 @@ try {
   assert.equal((await request('tieredCoreRegistration/startup')).state, 'ready')
   assert.equal(typeof (await request('tieredPluginMenu/settings')).pluginIsolation, 'boolean')
   assert.ok(Array.isArray(await request('tieredPluginMenu/list', { scope: { level: 'client', id: '' } })))
+  if (process.argv.includes('--workspace')) {
+    const parentPath = join(home, 'parent')
+    const childPath = join(parentPath, 'child')
+    mkdirSync(childPath, { recursive: true })
+    const create = async path => (await request('workspace/create', { request: { path } })).workspace
+    const parent = await create(parentPath)
+    const child = await create(childPath)
+    const { sessionId } = await request('session/create', { request: { workspaceId: child.workspaceId } })
+    const context = () => request('tieredPluginMenu/context', { sessionId })
+    const initial = await context()
+    assert.equal(initial.workspaceId, child.workspaceId)
+    assert.equal(initial.workspaces.find(item => item.id === child.workspaceId)?.path, child.path)
+    await request('workspace/delete', { request: { workspaceId: child.workspaceId } })
+    assert.equal((await context()).workspaceId, parent.workspaceId)
+    await request('workspace/delete', { request: { workspaceId: parent.workspaceId } })
+    assert.equal((await context()).workspaceId, null)
+    console.log('workspace creation, session creation and reparenting passed')
+  }
   if (probeTools) {
     const report = JSON.parse(readFileSync(join(home, 'tools-probe.json'), 'utf8'))
     assert.equal(report.error, undefined, report.error)
